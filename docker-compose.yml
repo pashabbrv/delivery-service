@@ -1,26 +1,27 @@
-
 services:
-  mysql:
-    image: mysql:8.4
+  db:
+    image: postgres:17-alpine
     restart: unless-stopped
 
     environment:
-      MYSQL_DATABASE: ${MYSQL_DATABASE:?MYSQL_DATABASE is required}
-      MYSQL_USER: ${MYSQL_USER:?MYSQL_USER is required}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?MYSQL_PASSWORD is required}
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DATABASE:?POSTGRES_DATABASE is required}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+
+    ports:
+      - "127.0.0.1:5432:5432"
 
     volumes:
-      - mysql_data:/var/lib/mysql
+      - postgres_data:/var/lib/postgresql/data
 
     healthcheck:
       test:
         - CMD-SHELL
-        - mysqladmin ping -h 127.0.0.1 -u root -p"$${MYSQL_ROOT_PASSWORD}" --silent
+        - pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
       interval: 5s
       timeout: 5s
-      retries: 20
-      start_period: 30s
+      retries: 10
+      start_period: 10s
 
   redis:
     image: redis:7-alpine
@@ -39,15 +40,31 @@ services:
 
     restart: unless-stopped
 
-    env_file:
-      - .env
-
     environment:
-      MYSQL_HOST: mysql
+      APP_NAME: ${APP_NAME:?APP_NAME is required}
+      APP_ENV: ${APP_ENV:?APP_ENV is required}
+      DEBUG: ${DEBUG:?DEBUG is required}
+      LOG_LEVEL: ${LOG_LEVEL:?LOG_LEVEL is required}
+
+      POSTGRES_HOST: db
+      POSTGRES_PORT: ${POSTGRES_PORT:?POSTGRES_PORT is required}
+      POSTGRES_DATABASE: ${POSTGRES_DATABASE:?POSTGRES_DATABASE is required}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+
       REDIS_HOST: redis
+      REDIS_PORT: ${REDIS_PORT:?REDIS_PORT is required}
+      REDIS_DB: ${REDIS_DB:?REDIS_DB is required}
+
+      CBR_API_URL: ${CBR_API_URL:?CBR_API_URL is required}
+
+      SESSION_COOKIE_NAME: ${SESSION_COOKIE_NAME:?SESSION_COOKIE_NAME is required}
+      SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:?SESSION_TTL_SECONDS is required}
+
+      SCHEDULER_INTERVAL_MINUTES: ${SCHEDULER_INTERVAL_MINUTES:?SCHEDULER_INTERVAL_MINUTES is required}
 
     depends_on:
-      mysql:
+      db:
         condition: service_healthy
       redis:
         condition: service_healthy
@@ -67,4 +84,4 @@ services:
       start_period: 10s
 
 volumes:
-  mysql_data:
+  postgres_data:

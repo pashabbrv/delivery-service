@@ -1,48 +1,49 @@
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
 
 class Settings(BaseSettings):
-    app_name: str = "Delivery Service"
-    app_env: Literal["development", "testing", "production"] = "development"
-    debug: bool = False
-    log_level: str = "INFO"
+    app_name: str
+    app_env: Literal["development", "testing", "production"]
+    debug: bool
+    log_level: str
 
-    mysql_host: str = "127.0.0.1"
-    mysql_port: int = 3306
-    mysql_database: str = "delivery_service"
-    mysql_user: str = "delivery_user"
-    mysql_password: SecretStr = SecretStr("change-me")
+    postgres_host: str
+    postgres_port: int = Field(gt=0, le=65535)
+    postgres_database: str
+    postgres_user: str
+    postgres_password: SecretStr
 
-    redis_host: str = "127.0.0.1"
-    redis_port: int = 6379
-    redis_db: int = 0
+    redis_host: str
+    redis_port: int = Field(gt=0, le=65535)
+    redis_db: int = Field(ge=0)
 
-    cbr_api_url: str = "https://www.cbr-xml-daily.ru/daily_json.js"
+    cbr_api_url: str
 
-    session_cookie_name: str = "delivery_session"
-    session_ttl_seconds: int = 2592000
+    session_cookie_name: str
+    session_ttl_seconds: int = Field(gt=0)
 
-    scheduler_interval_minutes: int = 5
+    scheduler_interval_minutes: int = Field(gt=0)
 
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        case_sensitive=False,
     )
 
     @property
     def database_url(self) -> URL:
         return URL.create(
-            drivername="mysql+aiomysql",
-            username=self.mysql_user,
-            password=self.mysql_password.get_secret_value(),
-            host=self.mysql_host,
-            port=self.mysql_port,
-            database=self.mysql_database,
+            drivername="postgresql+asyncpg",
+            username=self.postgres_user,
+            password=self.postgres_password.get_secret_value(),
+            host=self.postgres_host,
+            port=self.postgres_port,
+            database=self.postgres_database,
         )
 
     @property
