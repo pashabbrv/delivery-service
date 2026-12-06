@@ -1,4 +1,5 @@
 from collections.abc import AsyncGenerator
+from typing import cast
 from uuid import UUID, uuid4
 
 from fastapi import Request, Response
@@ -6,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
 from database import async_session_factory
+from services.exchange_rate import ExchangeRateService
 
 
 async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
@@ -35,3 +37,10 @@ def get_session_id(request: Request, response: Response) -> str:
         )
 
     return session_id
+
+
+def get_exchange_rate_service(request: Request) -> ExchangeRateService:
+    return cast(
+        ExchangeRateService,
+        request.app.state.exchange_rate_service,
+    )
