@@ -1,27 +1,28 @@
 services:
-  db:
-    image: postgres:17-alpine
+  mysql:
+    image: mysql:8.4
     restart: unless-stopped
 
     environment:
-      POSTGRES_DB: ${POSTGRES_DATABASE:?POSTGRES_DATABASE is required}
-      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:?MYSQL_DATABASE is required}
+      MYSQL_USER: ${MYSQL_USER:?MYSQL_USER is required}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?MYSQL_PASSWORD is required}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}
 
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:3306:3306"
 
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - mysql_data:/var/lib/mysql
 
     healthcheck:
       test:
         - CMD-SHELL
-        - pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
+        - mysqladmin ping -h 127.0.0.1 -u root -p"$${MYSQL_ROOT_PASSWORD}" --silent
       interval: 5s
       timeout: 5s
-      retries: 10
-      start_period: 10s
+      retries: 20
+      start_period: 30s
 
   redis:
     image: redis:7-alpine
@@ -46,14 +47,14 @@ services:
       DEBUG: ${DEBUG:?DEBUG is required}
       LOG_LEVEL: ${LOG_LEVEL:?LOG_LEVEL is required}
 
-      POSTGRES_HOST: db
-      POSTGRES_PORT: ${POSTGRES_PORT:?POSTGRES_PORT is required}
-      POSTGRES_DATABASE: ${POSTGRES_DATABASE:?POSTGRES_DATABASE is required}
-      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      MYSQL_HOST: mysql
+      MYSQL_PORT: "3306"
+      MYSQL_DATABASE: ${MYSQL_DATABASE:?MYSQL_DATABASE is required}
+      MYSQL_USER: ${MYSQL_USER:?MYSQL_USER is required}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?MYSQL_PASSWORD is required}
 
       REDIS_HOST: redis
-      REDIS_PORT: ${REDIS_PORT:?REDIS_PORT is required}
+      REDIS_PORT: "6379"
       REDIS_DB: ${REDIS_DB:?REDIS_DB is required}
 
       CBR_API_URL: ${CBR_API_URL:?CBR_API_URL is required}
@@ -64,7 +65,7 @@ services:
       SCHEDULER_INTERVAL_MINUTES: ${SCHEDULER_INTERVAL_MINUTES:?SCHEDULER_INTERVAL_MINUTES is required}
 
     depends_on:
-      db:
+      mysql:
         condition: service_healthy
       redis:
         condition: service_healthy
@@ -84,4 +85,4 @@ services:
       start_period: 10s
 
 volumes:
-  postgres_data:
+  mysql_data:

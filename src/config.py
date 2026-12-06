@@ -11,11 +11,11 @@ class Settings(BaseSettings):
     debug: bool
     log_level: str
 
-    postgres_host: str
-    postgres_port: int = Field(gt=0, le=65535)
-    postgres_database: str
-    postgres_user: str
-    postgres_password: SecretStr
+    mysql_host: str
+    mysql_port: int = Field(gt=0, le=65535)
+    mysql_database: str
+    mysql_user: str
+    mysql_password: SecretStr
 
     redis_host: str
     redis_port: int = Field(gt=0, le=65535)
@@ -38,12 +38,12 @@ class Settings(BaseSettings):
     @property
     def database_url(self) -> URL:
         return URL.create(
-            drivername="postgresql+asyncpg",
-            username=self.postgres_user,
-            password=self.postgres_password.get_secret_value(),
-            host=self.postgres_host,
-            port=self.postgres_port,
-            database=self.postgres_database,
+            drivername="mysql+aiomysql",
+            username=self.mysql_user,
+            password=self.mysql_password.get_secret_value(),
+            host=self.mysql_host,
+            port=self.mysql_port,
+            database=self.mysql_database,
         )
 
     @property
