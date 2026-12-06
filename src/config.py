@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     cbr_cache_ttl_seconds: int = Field(gt=0)
     cbr_request_timeout_seconds: float = Field(gt=0)
 
+    calculation_batch_size: int = Field(gt=0)
+
     session_cookie_name: str
     session_ttl_seconds: int = Field(gt=0)
 

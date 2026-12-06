@@ -78,3 +78,19 @@ class ParcelRepository:
         )
 
         return list(result.all()), total or 0
+
+    async def has_unprocessed(self) -> bool:
+        query = select(Parcel.id).where(Parcel.delivery_cost_rub.is_(None)).limit(1)
+        return await self.session.scalar(query) is not None
+
+    async def get_unprocessed_batch(self, limit: int) -> list[Parcel]:
+        query = (
+            select(Parcel)
+            .where(Parcel.delivery_cost_rub.is_(None))
+            .order_by(Parcel.id)
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+
+        result = await self.session.scalars(query)
+        return list(result.all())

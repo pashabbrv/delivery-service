@@ -1,51 +1,70 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import httpx
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI
 from loguru import logger
-from redis.asyncio import Redis
 
-from clients.cbr import CBRClient
 from config import settings
+from database import async_session_factory, engine
+from resources import create_runtime_resources
 from routing.parcel_types import router as parcel_types_router
 from routing.parcels import router as parcels_router
-from services.exchange_rate import ExchangeRateService
+from services.delivery_costs import DeliveryCostCalculationService
+
+
+async def run_scheduled_calculation(
+    service: DeliveryCostCalculationService,
+) -> None:
+    try:
+        processed = await service.calculate_pending()
+        logger.info(
+            "Scheduled calculation completed: {} parcels",
+            processed,
+        )
+    except Exception:
+        logger.exception("Scheduled delivery cost calculation failed")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    redis_client = Redis.from_url(
-        settings.redis_url,
-        decode_responses=True,
-    )
-    http_client = httpx.AsyncClient(
-        timeout=settings.cbr_request_timeout_seconds,
-    )
-
-    try:
-        await redis_client.ping()
-
-        cbr_client = CBRClient(
-            http_client=http_client,
-            api_url=settings.cbr_api_url,
+    async with create_runtime_resources() as resources:
+        calculation_service = DeliveryCostCalculationService(
+            session_factory=async_session_factory,
+            exchange_rate_service=resources.exchange_rate_service,
+            batch_size=settings.calculation_batch_size,
         )
 
-        app.state.exchange_rate_service = ExchangeRateService(
-            cbr_client=cbr_client,
-            redis_client=redis_client,
-            cache_ttl_seconds=settings.cbr_cache_ttl_seconds,
+        scheduler = AsyncIOScheduler()
+
+        scheduler.add_job(
+            run_scheduled_calculation,
+            trigger="interval",
+            minutes=settings.scheduler_interval_minutes,
+            args=[calculation_service],
+            id="delivery-cost-calculation",
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
         )
+
+        app.state.exchange_rate_service = resources.exchange_rate_service
+        app.state.delivery_cost_calculation_service = calculation_service
+
+        scheduler.start()
 
         logger.info("Application resources initialized")
+        logger.info(
+            "Delivery cost scheduler started: every {} minutes",
+            settings.scheduler_interval_minutes,
+        )
 
-        yield
-
-    finally:
-        await http_client.aclose()
-        await redis_client.aclose()
-
-        logger.info("Application resources closed")
+        try:
+            yield
+        finally:
+            scheduler.shutdown(wait=False)
+            await engine.dispose()
+            logger.info("Application resources closed")
 
 
 app = FastAPI(
