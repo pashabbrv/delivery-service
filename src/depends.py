@@ -1,10 +1,37 @@
 from collections.abc import AsyncGenerator
+from uuid import UUID, uuid4
 
+from fastapi import Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from config import settings
 from database import async_session_factory
 
 
 async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
     async with async_session_factory() as session:
         yield session
+
+
+def get_session_id(request: Request, response: Response) -> str:
+    cookie_value = request.cookies.get(settings.session_cookie_name)
+
+    try:
+        session_id = str(UUID(cookie_value)) if cookie_value else None
+    except ValueError:
+        session_id = None
+
+    if session_id is None:
+        session_id = str(uuid4())
+
+        response.set_cookie(
+            key=settings.session_cookie_name,
+            value=session_id,
+            max_age=settings.session_ttl_seconds,
+            httponly=True,
+            secure=settings.app_env == "production",
+            samesite="lax",
+            path="/",
+        )
+
+    return session_id
