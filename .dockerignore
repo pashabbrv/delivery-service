@@ -19,3 +19,8 @@ htmlcov
 !.env.example
 
 tests
+!tests/
+!tests/**
+!alembic/
+!alembic/**
+!alembic.ini

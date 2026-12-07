@@ -1,4 +1,4 @@
-FROM python:3.14-slim
+FROM python:3.14-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -23,3 +23,15 @@ USER appuser
 EXPOSE 8000
 
 CMD ["uvicorn", "app:app", "--app-dir", "src", "--host", "0.0.0.0", "--port", "8000"]
+
+FROM runtime AS tests
+
+USER root
+
+RUN poetry install --with dev --no-root --no-interaction --no-ansi
+
+COPY --chown=appuser:appuser tests/ ./tests/
+COPY --chown=appuser:appuser alembic/ ./alembic/
+COPY --chown=appuser:appuser alembic.ini ./
+
+USER appuser

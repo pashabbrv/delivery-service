@@ -1,0 +1,200 @@
+import os
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from decimal import Decimal
+
+import httpx
+import pytest
+from sqlalchemy import delete, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
+
+from app import app
+from config import settings
+from depends import get_db_session
+from models import Parcel
+
+
+async def get_type_ids(client: httpx.AsyncClient) -> list[int]:
+    response = await client.get("/parcel-types")
+    assert response.status_code == 200
+    types = response.json()
+    assert {item["name"] for item in types} == {
+        "Одежда",
+        "Электроника",
+        "Разное",
+    }
+    return [item["id"] for item in types]
+
+
+def parcel_data(type_id: int) -> dict[str, object]:
+    return {
+        "name": "Test parcel",
+        "weight": "1.250",
+        "type_id": type_id,
+        "declared_value_usd": "100.00",
+    }
+
+
+@pytest.fixture
+async def db_client() -> AsyncIterator[
+    tuple[httpx.AsyncClient, async_sessionmaker[AsyncSession]]
+]:
+    test_database = os.getenv("TEST_MYSQL_DATABASE")
+
+    if test_database is None:
+        pytest.skip("Integration tests run through Docker Compose")
+
+    if (
+        not test_database.endswith("_test")
+        or settings.mysql_database != test_database
+        or settings.mysql_host != "mysql_test"
+    ):
+        pytest.fail("Unsafe integration test database configuration")
+
+    engine = create_async_engine(settings.database_url, poolclass=NullPool)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def override_db_session() -> AsyncIterator[AsyncSession]:
+        async with session_factory() as session:
+            yield session
+
+    try:
+        async with session_factory() as session:
+            await session.execute(delete(Parcel))
+            await session.commit()
+
+        app.dependency_overrides[get_db_session] = override_db_session
+        try:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://test",
+            ) as client:
+                yield client, session_factory
+        finally:
+            app.dependency_overrides.pop(get_db_session, None)
+            async with session_factory() as session:
+                await session.execute(delete(Parcel))
+                await session.commit()
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_create_and_read_real_parcel(db_client) -> None:
+    client, _ = db_client
+    type_ids = await get_type_ids(client)
+
+    created = await client.post("/parcels", json=parcel_data(type_ids[0]))
+    assert created.status_code == 201
+    parcel_id = created.json()["parcel_id"]
+
+    response = await client.get(f"/parcels/{parcel_id}")
+    assert response.status_code == 200
+    parcel = response.json()
+    assert parcel["id"] == parcel_id
+    assert parcel["name"] == "Test parcel"
+    assert Decimal(parcel["weight"]) == Decimal("1.250")
+    assert Decimal(parcel["declared_value_usd"]) == Decimal("100.00")
+    assert parcel["parcel_type"]["id"] == type_ids[0]
+    assert parcel["delivery_cost_rub"] == "Не рассчитано"
+    assert parcel["calculated_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_sessions_cannot_read_each_others_parcels(db_client) -> None:
+    client_a, _ = db_client
+    type_ids = await get_type_ids(client_a)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+    ) as client_b:
+        response_a = await client_a.post("/parcels", json=parcel_data(type_ids[0]))
+        response_b = await client_b.post("/parcels", json=parcel_data(type_ids[1]))
+        assert response_a.status_code == 201
+        assert response_b.status_code == 201
+
+        parcel_id_a = response_a.json()["parcel_id"]
+        parcel_id_b = response_b.json()["parcel_id"]
+
+        list_a = await client_a.get("/parcels")
+        list_b = await client_b.get("/parcels")
+        assert [item["id"] for item in list_a.json()["items"]] == [parcel_id_a]
+        assert [item["id"] for item in list_b.json()["items"]] == [parcel_id_b]
+        assert (await client_a.get(f"/parcels/{parcel_id_b}")).status_code == 404
+        assert (await client_b.get(f"/parcels/{parcel_id_a}")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_pagination_and_calculation_filters_in_mysql(db_client) -> None:
+    client, session_factory = db_client
+    type_ids = await get_type_ids(client)
+    parcel_ids = []
+
+    for type_id in (type_ids[0], type_ids[1], type_ids[0], type_ids[2]):
+        response = await client.post("/parcels", json=parcel_data(type_id))
+        assert response.status_code == 201
+        parcel_ids.append(response.json()["parcel_id"])
+
+    page = await client.get("/parcels", params={"limit": 2, "offset": 1})
+    assert page.status_code == 200
+    assert page.json()["total"] == 4
+    assert [item["id"] for item in page.json()["items"]] == [
+        parcel_ids[2],
+        parcel_ids[1],
+    ]
+
+    async with session_factory() as session:
+        await session.execute(
+            update(Parcel)
+            .where(Parcel.id == parcel_ids[0])
+            .values(
+                delivery_cost_rub=Decimal("12.34"),
+                calculated_at=datetime.now(UTC).replace(tzinfo=None),
+            )
+        )
+        await session.commit()
+
+    calculated = await client.get("/parcels", params={"is_calculated": True})
+    assert calculated.status_code == 200
+    assert calculated.json()["total"] == 1
+    assert calculated.json()["items"][0]["id"] == parcel_ids[0]
+    assert Decimal(calculated.json()["items"][0]["delivery_cost_rub"]) == Decimal(
+        "12.34"
+    )
+
+    uncalculated = await client.get(
+        "/parcels",
+        params={"type_id": type_ids[0], "is_calculated": False},
+    )
+    assert uncalculated.status_code == 200
+    assert uncalculated.json()["total"] == 1
+    assert uncalculated.json()["items"][0]["id"] == parcel_ids[2]
+
+
+@pytest.mark.asyncio
+async def test_validation_and_errors_with_real_database(db_client) -> None:
+    client, _ = db_client
+    type_ids = await get_type_ids(client)
+
+    for changes in (
+        {"name": "   "},
+        {"weight": "0"},
+        {"weight": "-1"},
+        {"weight": "1.2345"},
+        {"declared_value_usd": "-5"},
+        {"type_id": 0},
+    ):
+        data = parcel_data(type_ids[0])
+        data.update(changes)
+        response = await client.post("/parcels", json=data)
+        assert response.status_code == 422, changes
+
+    assert (await client.post("/parcels", json=parcel_data(999999))).status_code == 404
+    assert (await client.get("/parcels/999999999")).status_code == 404
+    assert (await client.get("/parcels", params={"limit": 0})).status_code == 422
+
+    response = await client.get("/parcels")
+    assert response.status_code == 200
+    assert response.json()["total"] == 0
