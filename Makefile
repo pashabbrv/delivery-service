@@ -1,3 +1,4 @@
+# Development commands
 .PHONY: install format lint format-check typecheck security test check pre-commit-install pre-commit-check radon-cc radon-mi
 
 install:
