@@ -1,7 +1,10 @@
 import httpx
 import pytest
+from loguru import logger
+from starlette.requests import Request
 
 from app import app
+from errors import handle_unexpected_error
 
 
 @pytest.mark.asyncio
@@ -54,3 +57,28 @@ async def test_openapi_documents_custom_validation_response() -> None:
     assert schema["paths"]["/parcels"]["post"]["responses"]["422"]["content"][
         "application/json"
     ]["schema"]["$ref"].endswith("/ErrorResponse")
+
+
+@pytest.mark.asyncio
+async def test_unexpected_error_logs_exception_traceback() -> None:
+    captured = []
+    sink_id = logger.add(captured.append, level="ERROR")
+
+    try:
+        request = Request(
+            {"type": "http", "method": "GET", "path": "/parcels", "headers": []}
+        )
+        try:
+            raise RuntimeError("Database connection failed")
+        except RuntimeError as exc:
+            response = await handle_unexpected_error(request, exc)
+
+        assert response.status_code == 500
+        assert b"INTERNAL_SERVER_ERROR" in response.body
+        assert len(captured) == 1
+        record = captured[0].record
+        assert record["exception"] is not None
+        assert record["exception"].type is RuntimeError
+        assert record["exception"].value.args == ("Database connection failed",)
+    finally:
+        logger.remove(sink_id)

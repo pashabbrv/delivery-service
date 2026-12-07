@@ -1,3 +1,4 @@
+import asyncio
 import os
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -269,3 +270,69 @@ async def test_large_valid_delivery_cost_persists_to_mysql(db_client) -> None:
     parcel = await client.get(f"/parcels/{created.json()['parcel_id']}")
     assert parcel.status_code == 200
     assert Decimal(parcel.json()["delivery_cost_rub"]) == Decimal("10499999999.94")
+
+
+@pytest.mark.asyncio
+async def test_authorization_header_does_not_enable_authentication(db_client) -> None:
+    client_a, _ = db_client
+    type_ids = await get_type_ids(client_a)
+
+    created = await client_a.post(
+        "/parcels",
+        json=parcel_data(type_ids[0]),
+        headers={"Authorization": "Basic Zm9vOmJhcg=="},
+    )
+    assert created.status_code == 201
+    parcel_id = created.json()["parcel_id"]
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+    ) as client_b:
+        empty_list = await client_b.get(
+            "/parcels", headers={"Authorization": "Bearer arbitrary-token"}
+        )
+        inaccessible = await client_b.get(
+            f"/parcels/{parcel_id}", headers={"Authorization": "Bearer arbitrary-token"}
+        )
+
+    assert empty_list.status_code == 200
+    assert empty_list.json()["total"] == 0
+    assert inaccessible.status_code == 404
+    assert (await client_a.get(f"/parcels/{parcel_id}")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_concurrent_calculations_process_each_parcel_once(db_client) -> None:
+    from unittest.mock import AsyncMock
+
+    from services.delivery_costs import DeliveryCostCalculationService
+    from services.exchange_rate import ExchangeRateService
+
+    client, session_factory = db_client
+    type_ids = await get_type_ids(client)
+
+    parcel_ids = []
+    for _ in range(3):
+        created = await client.post("/parcels", json=parcel_data(type_ids[0]))
+        assert created.status_code == 201
+        parcel_ids.append(created.json()["parcel_id"])
+
+    exchange_rate_service = AsyncMock(spec=ExchangeRateService)
+    exchange_rate_service.get_usd_rub_rate.return_value = Decimal("80")
+    calculation_service = DeliveryCostCalculationService(
+        session_factory=session_factory,
+        exchange_rate_service=exchange_rate_service,
+        batch_size=1,
+    )
+
+    processed_counts = await asyncio.gather(
+        calculation_service.calculate_pending(),
+        calculation_service.calculate_pending(),
+    )
+
+    assert sum(processed_counts) == len(parcel_ids)
+    for parcel_id in parcel_ids:
+        response = await client.get(f"/parcels/{parcel_id}")
+        assert response.status_code == 200
+        assert Decimal(response.json()["delivery_cost_rub"]) == Decimal("130.00")
