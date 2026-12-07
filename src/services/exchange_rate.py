@@ -8,6 +8,8 @@ from clients.cbr import CBRClient
 
 
 class ExchangeRateService:
+    """Read the exchange rate from Redis or fall back to the CBR client."""
+
     CACHE_KEY = "cbr:usd_rub"
 
     def __init__(
@@ -21,6 +23,7 @@ class ExchangeRateService:
         self._cache_ttl_seconds = cache_ttl_seconds
 
     async def get_usd_rub_rate(self) -> Decimal:
+        """Use a valid cached USD/RUB rate, otherwise fetch and cache it."""
         try:
             cached_value = await self._redis.get(self.CACHE_KEY)
         except RedisError as exc:
@@ -32,12 +35,16 @@ class ExchangeRateService:
                 except (InvalidOperation, ValueError):
                     logger.warning("Invalid USD/RUB rate found in Redis")
                 else:
-                    if cached_rate > 0:
+                    if cached_rate.is_finite() and cached_rate > 0:
+                        logger.debug("Using cached USD/RUB exchange rate")
                         return cached_rate
 
-                    logger.warning("Non-positive USD/RUB rate found in Redis")
+                    logger.warning(
+                        "Invalid or non-positive USD/RUB rate found in Redis"
+                    )
 
         rate = await self._cbr_client.get_usd_rub_rate()
+        logger.debug("Fetched USD/RUB rate from CBR")
 
         try:
             await self._redis.set(

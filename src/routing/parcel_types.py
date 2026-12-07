@@ -14,6 +14,7 @@ router = APIRouter(prefix="/parcel-types", tags=["parcel-types"])
 async def get_parcel_types(
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> list[ParcelTypeRead]:
+    """Return the supported parcel types and their database identifiers."""
     service = ParcelTypeService(db)
     parcel_types = await service.get_all()
 

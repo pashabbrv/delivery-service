@@ -11,11 +11,13 @@ from services.exchange_rate import ExchangeRateService
 
 
 async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
+    """Yield an async database session scoped to the current request."""
     async with async_session_factory() as session:
         yield session
 
 
 def get_session_id(request: Request, response: Response) -> str:
+    """Read the anonymous session cookie or issue a new UUID cookie."""
     cookie_value = request.cookies.get(settings.session_cookie_name)
 
     try:

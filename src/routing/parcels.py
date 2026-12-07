@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from depends import get_db_session, get_session_id
+from errors import ErrorResponse
 from schemas.parcels import (
     ParcelCreate,
     ParcelCreatedResponse,
@@ -20,12 +21,14 @@ router = APIRouter(prefix="/parcels", tags=["parcels"])
     "",
     response_model=ParcelCreatedResponse,
     status_code=status.HTTP_201_CREATED,
+    responses={404: {"model": ErrorResponse, "description": "Parcel type not found"}},
 )
 async def create_parcel(
     data: ParcelCreate,
     session_id: Annotated[str, Depends(get_session_id)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> ParcelCreatedResponse:
+    """Register a validated parcel for the current anonymous session."""
     service = ParcelService(db)
 
     try:
@@ -45,6 +48,7 @@ async def get_parcels(
     session_id: Annotated[str, Depends(get_session_id)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> ParcelListResponse:
+    """List the session parcels with pagination and optional filters."""
     service = ParcelService(db)
     items, total = await service.get_list(session_id, params)
 
@@ -56,12 +60,17 @@ async def get_parcels(
     )
 
 
-@router.get("/{parcel_id}", response_model=ParcelRead)
+@router.get(
+    "/{parcel_id}",
+    response_model=ParcelRead,
+    responses={404: {"model": ErrorResponse, "description": "Parcel not found"}},
+)
 async def get_parcel(
     parcel_id: int,
     session_id: Annotated[str, Depends(get_session_id)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> ParcelRead:
+    """Retrieve a parcel only when it belongs to the current session."""
     service = ParcelService(db)
     parcel = await service.get_by_id(parcel_id, session_id)
 

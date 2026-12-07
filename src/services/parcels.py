@@ -1,3 +1,4 @@
+from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models import Parcel
@@ -11,6 +12,8 @@ class ParcelTypeNotFoundError(Exception):
 
 
 class ParcelService:
+    """Manage parcels within anonymous user sessions."""
+
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
         self.parcel_repository = ParcelRepository(session)
@@ -21,6 +24,7 @@ class ParcelService:
         session_id: str,
         data: ParcelCreate,
     ) -> Parcel:
+        """Save a parcel and load its type; reject unknown type identifiers."""
         parcel_type = await self.parcel_type_repository.get_by_id(data.type_id)
 
         if parcel_type is None:
@@ -47,6 +51,7 @@ class ParcelService:
         if created_parcel is None:
             raise RuntimeError("Created parcel could not be loaded")
 
+        logger.info("Parcel registered: id={}, type_id={}", parcel.id, data.type_id)
         return created_parcel
 
     async def get_by_id(
@@ -54,6 +59,7 @@ class ParcelService:
         parcel_id: int,
         session_id: str,
     ) -> Parcel | None:
+        """Return a parcel only if its session matches the requester."""
         return await self.parcel_repository.get_by_id(
             parcel_id,
             session_id,
@@ -64,6 +70,7 @@ class ParcelService:
         session_id: str,
         params: ParcelListParams,
     ) -> tuple[list[Parcel], int]:
+        """Return a filtered page and the total matching parcel count."""
         return await self.parcel_repository.get_list(
             session_id=session_id,
             limit=params.limit,

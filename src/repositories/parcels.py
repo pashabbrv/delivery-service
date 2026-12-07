@@ -8,6 +8,8 @@ from models import Parcel
 
 
 class ParcelRepository:
+    """Persist and query parcels using an async SQLAlchemy session."""
+
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
@@ -19,6 +21,7 @@ class ParcelRepository:
         type_id: int,
         declared_value_usd: Decimal,
     ) -> Parcel:
+        """Insert a parcel into the current transaction without committing."""
         parcel = Parcel(
             session_id=session_id,
             name=name,
@@ -35,6 +38,7 @@ class ParcelRepository:
         parcel_id: int,
         session_id: str,
     ) -> Parcel | None:
+        """Find one session-owned parcel with its type eagerly loaded."""
         query = (
             select(Parcel)
             .options(selectinload(Parcel.parcel_type))
@@ -53,6 +57,7 @@ class ParcelRepository:
         type_id: int | None = None,
         is_calculated: bool | None = None,
     ) -> tuple[list[Parcel], int]:
+        """Query a filtered page of session parcels and the matching total."""
         conditions = [Parcel.session_id == session_id]
 
         if type_id is not None:
@@ -80,10 +85,12 @@ class ParcelRepository:
         return list(result.all()), total or 0
 
     async def has_unprocessed(self) -> bool:
+        """Check whether any parcel still needs a delivery calculation."""
         query = select(Parcel.id).where(Parcel.delivery_cost_rub.is_(None)).limit(1)
         return await self.session.scalar(query) is not None
 
     async def get_unprocessed_batch(self, limit: int) -> list[Parcel]:
+        """Lock a batch of pending parcels, skipping already locked rows."""
         query = (
             select(Parcel)
             .where(Parcel.delivery_cost_rub.is_(None))

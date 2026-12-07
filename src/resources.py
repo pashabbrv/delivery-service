@@ -19,6 +19,7 @@ class RuntimeResources:
 
 @asynccontextmanager
 async def create_runtime_resources() -> AsyncIterator[RuntimeResources]:
+    """Open and close the shared Redis and HTTP connections."""
     redis_client = Redis.from_url(
         settings.redis_url,
         decode_responses=True,

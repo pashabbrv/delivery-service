@@ -9,4 +9,5 @@ class ParcelTypeService:
         self.repository = ParcelTypeRepository(session)
 
     async def get_all(self) -> list[ParcelType]:
+        """List all registered parcel types."""
         return await self.repository.get_all()

@@ -16,6 +16,9 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from models.base import Base
 
+DELIVERY_COST_PRECISION = 20
+DELIVERY_COST_SCALE = 2
+
 
 class ParcelType(Base):
     __tablename__ = "parcel_types"
@@ -94,7 +97,7 @@ class Parcel(Base):
     )
 
     delivery_cost_rub: Mapped[Decimal | None] = mapped_column(
-        Numeric(12, 2),
+        Numeric(DELIVERY_COST_PRECISION, DELIVERY_COST_SCALE),
         nullable=True,
     )
 

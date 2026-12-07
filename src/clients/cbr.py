@@ -22,6 +22,8 @@ class CBRDailyResponse(BaseModel):
 
 
 class CBRClient:
+    """Fetch and validate the USD/RUB exchange rate from the CBR feed."""
+
     def __init__(
         self,
         http_client: httpx.AsyncClient,
@@ -31,6 +33,7 @@ class CBRClient:
         self._api_url = api_url
 
     async def get_usd_rub_rate(self) -> Decimal:
+        """Return the rate per USD or raise CBRAPIError for invalid data."""
         try:
             response = await self._http_client.get(self._api_url)
             response.raise_for_status()

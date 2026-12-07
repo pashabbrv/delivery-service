@@ -4,15 +4,21 @@ from decimal import ROUND_HALF_UP, Decimal
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from models.parcels import DELIVERY_COST_PRECISION, DELIVERY_COST_SCALE
 from repositories.parcels import ParcelRepository
 from services.exchange_rate import ExchangeRateService
 
 WEIGHT_COEFFICIENT = Decimal("0.5")
 VALUE_COEFFICIENT = Decimal("0.01")
 MONEY_QUANTUM = Decimal("0.01")
+MAX_DELIVERY_COST_RUB = (
+    Decimal(10) ** (DELIVERY_COST_PRECISION - DELIVERY_COST_SCALE) - MONEY_QUANTUM
+)
 
 
 class DeliveryCostCalculationService:
+    """Calculate pending delivery costs in transaction-protected batches."""
+
     def __init__(
         self,
         session_factory: async_sessionmaker[AsyncSession],
@@ -29,9 +35,13 @@ class DeliveryCostCalculationService:
         declared_value_usd: Decimal,
         usd_rub_rate: Decimal,
     ) -> Decimal:
+        """Apply the USD/RUB formula and round to two decimal places."""
         cost = (
             weight * WEIGHT_COEFFICIENT + declared_value_usd * VALUE_COEFFICIENT
         ) * usd_rub_rate
+
+        if not cost.is_finite() or cost >= MAX_DELIVERY_COST_RUB + MONEY_QUANTUM / 2:
+            raise OverflowError("Calculated delivery cost exceeds database precision")
 
         return cost.quantize(
             MONEY_QUANTUM,
@@ -39,6 +49,7 @@ class DeliveryCostCalculationService:
         )
 
     async def calculate_pending(self) -> int:
+        """Calculate unprocessed parcels once and return the processed count."""
         async with self._session_factory() as session:
             repository = ParcelRepository(session)
             has_pending = await repository.has_unprocessed()

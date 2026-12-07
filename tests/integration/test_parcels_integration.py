@@ -190,11 +190,82 @@ async def test_validation_and_errors_with_real_database(db_client) -> None:
         data.update(changes)
         response = await client.post("/parcels", json=data)
         assert response.status_code == 422, changes
+        assert response.json()["error"]["code"] == "VALIDATION_ERROR"
 
-    assert (await client.post("/parcels", json=parcel_data(999999))).status_code == 404
-    assert (await client.get("/parcels/999999999")).status_code == 404
-    assert (await client.get("/parcels", params={"limit": 0})).status_code == 422
+    missing_type = await client.post("/parcels", json=parcel_data(999999))
+    missing_parcel = await client.get("/parcels/999999999")
+    invalid_list = await client.get("/parcels", params={"limit": 0})
+    assert missing_type.status_code == 404
+    assert missing_type.json()["error"]["code"] == "NOT_FOUND"
+    assert missing_parcel.status_code == 404
+    assert missing_parcel.json()["error"]["code"] == "NOT_FOUND"
+    assert invalid_list.status_code == 422
+    assert invalid_list.json()["error"]["code"] == "VALIDATION_ERROR"
 
     response = await client.get("/parcels")
     assert response.status_code == 200
     assert response.json()["total"] == 0
+
+
+@pytest.mark.asyncio
+async def test_calculation_persists_to_mysql_and_is_idempotent(db_client) -> None:
+    from unittest.mock import AsyncMock
+
+    from services.delivery_costs import DeliveryCostCalculationService
+    from services.exchange_rate import ExchangeRateService
+
+    client, session_factory = db_client
+    type_ids = await get_type_ids(client)
+
+    created = await client.post("/parcels", json=parcel_data(type_ids[0]))
+    assert created.status_code == 201
+    parcel_id = created.json()["parcel_id"]
+
+    exchange_rate_service = AsyncMock(spec=ExchangeRateService)
+    exchange_rate_service.get_usd_rub_rate.return_value = Decimal("80")
+    calculation_service = DeliveryCostCalculationService(
+        session_factory=session_factory,
+        exchange_rate_service=exchange_rate_service,
+        batch_size=1,
+    )
+
+    assert await calculation_service.calculate_pending() == 1
+    assert await calculation_service.calculate_pending() == 0
+    exchange_rate_service.get_usd_rub_rate.assert_awaited_once()
+
+    response = await client.get(f"/parcels/{parcel_id}")
+    assert response.status_code == 200
+    assert Decimal(response.json()["delivery_cost_rub"]) == Decimal("130.00")
+    assert response.json()["calculated_at"] is not None
+
+
+@pytest.mark.asyncio
+async def test_large_valid_delivery_cost_persists_to_mysql(db_client) -> None:
+    from unittest.mock import AsyncMock
+
+    from services.delivery_costs import DeliveryCostCalculationService
+    from services.exchange_rate import ExchangeRateService
+
+    client, session_factory = db_client
+    type_ids = await get_type_ids(client)
+    data = parcel_data(type_ids[0])
+    data.update(
+        weight="9999999.999",
+        declared_value_usd="9999999999.99",
+    )
+
+    created = await client.post("/parcels", json=data)
+    assert created.status_code == 201
+
+    exchange_rate_service = AsyncMock(spec=ExchangeRateService)
+    exchange_rate_service.get_usd_rub_rate.return_value = Decimal("100")
+    calculation_service = DeliveryCostCalculationService(
+        session_factory=session_factory,
+        exchange_rate_service=exchange_rate_service,
+        batch_size=10,
+    )
+
+    assert await calculation_service.calculate_pending() == 1
+    parcel = await client.get(f"/parcels/{created.json()['parcel_id']}")
+    assert parcel.status_code == 200
+    assert Decimal(parcel.json()["delivery_cost_rub"]) == Decimal("10499999999.94")
