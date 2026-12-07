@@ -1,0 +1,144 @@
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:?MYSQL_DATABASE is required}
+      MYSQL_USER: ${MYSQL_USER:?MYSQL_USER is required}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?MYSQL_PASSWORD is required}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}
+
+    ports:
+      - "127.0.0.1:3306:3306"
+
+    volumes:
+      - mysql_data:/var/lib/mysql
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - mysqladmin ping -h 127.0.0.1 -u root -p"$${MYSQL_ROOT_PASSWORD}" --silent
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+
+    restart: unless-stopped
+
+    environment:
+      APP_NAME: ${APP_NAME:?APP_NAME is required}
+      APP_ENV: ${APP_ENV:?APP_ENV is required}
+      DEBUG: ${DEBUG:?DEBUG is required}
+      LOG_LEVEL: ${LOG_LEVEL:?LOG_LEVEL is required}
+
+      MYSQL_HOST: mysql
+      MYSQL_PORT: "3306"
+      MYSQL_DATABASE: ${MYSQL_DATABASE:?MYSQL_DATABASE is required}
+      MYSQL_USER: ${MYSQL_USER:?MYSQL_USER is required}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?MYSQL_PASSWORD is required}
+
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_DB: ${REDIS_DB:?REDIS_DB is required}
+
+      CBR_API_URL: ${CBR_API_URL:?CBR_API_URL is required}
+      CBR_CACHE_TTL_SECONDS: ${CBR_CACHE_TTL_SECONDS:?CBR_CACHE_TTL_SECONDS is required}
+      CBR_REQUEST_TIMEOUT_SECONDS: ${CBR_REQUEST_TIMEOUT_SECONDS:?CBR_REQUEST_TIMEOUT_SECONDS is required}
+
+      CALCULATION_BATCH_SIZE: ${CALCULATION_BATCH_SIZE:?CALCULATION_BATCH_SIZE is required}
+
+      SESSION_COOKIE_NAME: ${SESSION_COOKIE_NAME:?SESSION_COOKIE_NAME is required}
+      SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:?SESSION_TTL_SECONDS is required}
+
+      SCHEDULER_INTERVAL_MINUTES: ${SCHEDULER_INTERVAL_MINUTES:?SCHEDULER_INTERVAL_MINUTES is required}
+
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+    ports:
+      - "127.0.0.1:8000:8000"
+
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  mysql_test:
+    image: mysql:8.4
+    profiles: ["test"]
+    restart: "no"
+
+    environment:
+      MYSQL_DATABASE: "${MYSQL_DATABASE:?MYSQL_DATABASE is required}_test"
+      MYSQL_USER: ${MYSQL_USER:?MYSQL_USER is required}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?MYSQL_PASSWORD is required}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}
+
+    tmpfs:
+      - /var/lib/mysql
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - mysqladmin ping -h 127.0.0.1 -u root -p"$${MYSQL_ROOT_PASSWORD}" --silent
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  tests:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: tests
+
+    profiles: ["test"]
+    restart: "no"
+
+    env_file:
+      - .env
+
+    environment:
+      MYSQL_HOST: mysql_test
+      MYSQL_PORT: "3306"
+      MYSQL_DATABASE: "${MYSQL_DATABASE:?MYSQL_DATABASE is required}_test"
+      TEST_MYSQL_DATABASE: "${MYSQL_DATABASE:?MYSQL_DATABASE is required}_test"
+      PYTHONPATH: /app/src
+
+    depends_on:
+      mysql_test:
+        condition: service_healthy
+
+    command:
+      - sh
+      - -c
+      - poetry run alembic upgrade head && poetry run pytest -q
+
+volumes:
+  mysql_data:
